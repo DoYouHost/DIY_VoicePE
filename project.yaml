@@ -1,0 +1,7 @@
+# Project metadata read by the workflows via the `load-project-config` action.
+project_name: DIY_VoicePE
+r2_directory: esphome-diy-vpe
+esphome_version: "2026.11.2"
+files:
+  - diy-voicepe-esp32-s3.factory.yaml
+r2_cleanup_days: 90

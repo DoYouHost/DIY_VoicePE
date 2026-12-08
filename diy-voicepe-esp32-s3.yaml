@@ -1,6 +1,9 @@
 substitutions:
-  ap_password: "12345678"
-  ota_password: "12345678"
+  OTA_PASSWORD: "12345678"
+  AP_SSID: "DIY VoicePE"
+  AP_PASSWORD: "12345678"
+  PROD_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest.json"
+  BETA_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest-beta.json"
   #pinout
   pin_mic_sd: "GPIO15"
   pin_mic_ws: "GPIO14"
@@ -18,11 +21,24 @@ substitutions:
   voice_assist_not_ready_phase_id: '10'
   voice_assist_error_phase_id: '11'
 
+  # Substitutions for audio files
+  mute_switch_on_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/mute_switch_on.flac
+  mute_switch_off_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/mute_switch_off.flac
+  timer_finished_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/timer_finished.flac
+  wake_word_triggered_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/wake_word_triggered.flac
+  left_button_press_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/center_button_press.flac
+  right_button_press_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/center_button_press.flac
+  factory_reset_initiated_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_initiated.mp3
+  factory_reset_cancelled_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_cancelled.mp3
+  factory_reset_confirmed_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_confirmed.mp3
+  error_cloud_expired_sound_file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/error_cloud_expired.mp3
+
 esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
+  comment: "ESP32-S3 based DIY VoicePE"
   name_add_mac_suffix: true
-  min_version: 2025.5.1
+  min_version: 2026.9.0
   on_boot:
     priority: 375
     then:
@@ -32,7 +48,7 @@ esphome:
       - script.execute:
           id: play_sound
           priority: true
-          sound_file: !lambda return id(wake_word_triggered_sound);
+          sound_file: "wake_word_triggered_sound"
 
       # If after 10 minutes, the device is still initializing (It did not yet connect to Home Assistant), turn off the init_in_progress variable and run the script to refresh the LED status
       - delay: 10min
@@ -57,32 +73,52 @@ esp32:
       CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
       CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB: "y"
 
+      # Moves instructions and read only data from flash into PSRAM on boot.
+      # Both enabled allows instructions to execute while a flash operation is in progress without needing to be placed in IRAM.
+      # Considerably speeds up mWW at the cost of using more PSRAM.
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+
       CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST: "y"
       CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY: "y"
 
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
       CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"  # TLS1.3 support isn't enabled by default in IDF 5.1.5
 
-packages: 
-  esp32_package:
-    url: https://github.com/MorganMLGman/ESPHomeBaseFiles
+packages:
+  DoYouHost/ESPHomeTemplates:
+    url: https://github.com/DoYouHost/ESPHomeTemplates
     files:
-      - base.yaml
-      - ESP32/diagnostic.yaml
-      - ESP32/debug.yaml
-    ref: master
-    refresh: 0s
+      - basic.yaml
+      - buttons.yaml
+      - debug.yaml
+      - debug_psram.yaml
+      - updateBetaProdStaging.yaml
+      - wifiInfo.yaml
+    ref: main
+    refresh: 0d
 
 wifi:
   id: wifi_id
   output_power: 8.5
   enable_btm: true
   enable_rrm: true
+  reboot_timeout: 15min
+  ap:
+    ssid: "${AP_SSID}"
+    password: "${AP_PASSWORD}"
   on_connect:
     - lambda: id(improv_ble_in_progress) = false;
     - script.execute: control_leds
   on_disconnect:
     - script.execute: control_leds
+
+captive_portal:
+
+improv_serial:
+
+network:
+  enable_ipv6: true
 
 logger:
   level: DEBUG
@@ -91,29 +127,26 @@ logger:
 
 api:
   id: api_id
+  reboot_timeout: 15min
+  # Deliberately empty: Home Assistant sets the key on first connection.
+  encryption:
   on_client_connected:
     - script.execute: control_leds
   on_client_disconnected:
     - script.execute: control_leds
 
-http_request:
+provisioning:
+  timeout: 15min
 
 ota:
   - platform: esphome
     id: ota_esphome
-    password: ${ota_password}
-  - platform: http_request
-    id: ota_http_request
-
-update:
-  - platform: http_request
-    id: update_http_request
-    name: Firmware Update
-    source: https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest.json
+    password: "${OTA_PASSWORD}"
 
 psram:
   mode: octal
   speed: 80MHz
+  ignore_not_found: false
 
 globals:
   # Global index for our LEDs. So that switching between different animation does not lead to unwanted effects.
@@ -174,7 +207,7 @@ binary_sensor:
           condition:
             lambda: return id(factory_reset_requested);
           then:
-            - button.press: factory_reset_button_0
+            - button.press: button_factory_reset
     on_multi_click:
       # Simple Click:
       #   - Abort "things" in order
@@ -189,7 +222,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress) && !id(color_changed);
+                lambda: return !id(init_in_progress) && !id(color_changed) && !id(disable_buttons).state;
               then:
                 - if:
                     condition:
@@ -199,16 +232,16 @@ binary_sensor:
                     else:
                       - if:
                           condition:
-                            media_player.is_announcing:
+                            voice_assistant.is_running:
                           then:
-                            media_player.stop:
-                              announcement: true
+                            - voice_assistant.stop:
                           else:
                             - if:
                                 condition:
-                                  voice_assistant.is_running:
+                                  media_player.is_announcing:
                                 then:
-                                  - voice_assistant.stop:
+                                  media_player.stop:
+                                    announcement: true
                                 else:
                                   - if:
                                       condition:
@@ -220,8 +253,7 @@ binary_sensor:
                                             condition:
                                               and:
                                                 - switch.is_off: master_mute_switch
-                                                - not:
-                                                    voice_assistant.is_running
+                                                - not: voice_assistant.is_running
                                             then:
                                               - voice_assistant.start:
 
@@ -235,7 +267,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_left_press_event
@@ -252,7 +284,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_left_press_event
@@ -264,7 +296,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_left_press_event
@@ -281,7 +313,7 @@ binary_sensor:
           - script.execute:
               id: play_sound
               priority: true
-              sound_file: !lambda return id(factory_reset_initiated_sound);
+              sound_file: "factory_reset_initiated_sound"
           - wait_until:
               binary_sensor.is_off: left_button
           - if:
@@ -292,7 +324,7 @@ binary_sensor:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(factory_reset_cancelled_sound);
+                    sound_file: "factory_reset_cancelled_sound"
       # Factory Reset Confirmed.
       #  . Audible warning to prompt user to release the button
       #  . Set factory_reset_requested to true
@@ -302,7 +334,7 @@ binary_sensor:
           - script.execute:
               id: play_sound
               priority: true
-              sound_file: !lambda return id(factory_reset_confirmed_sound);
+              sound_file: "factory_reset_confirmed_sound"
           - light.turn_on:
               brightness: 100%
               red: 100%
@@ -332,7 +364,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - if:
                     condition:
@@ -354,7 +386,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_right_press_event
@@ -371,7 +403,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_right_press_event
@@ -383,7 +415,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: return !id(init_in_progress);
+                lambda: return !id(init_in_progress) && !id(disable_buttons).state;
               then:
                 - event.trigger:
                     id: button_right_press_event
@@ -413,22 +445,6 @@ event:
       - long_press
 
 switch:
-  - platform: template
-    id: beta_firmware
-    name: Beta firmware
-    icon: "mdi:test-tube"
-    disabled_by_default: true
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
-    on_turn_on:
-      - logger.log: "OTA updates set to use Beta firmware"
-      - lambda: id(update_http_request).set_source_url("https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest-beta.json");
-      - component.update: update_http_request
-    on_turn_off:
-      - logger.log: "OTA updates set to use Production firmware"
-      - lambda: id(update_http_request).set_source_url("https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest.json");
-      - component.update: update_http_request
   # This is the master mute switch. It is exposed to Home Assistant. The user can only turn it on and off if the hardware switch is off. (The hardware switch overrides the software one)
   - platform: template
     id: master_mute_switch
@@ -456,15 +472,27 @@ switch:
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
-  # Internal switch to track when a timer is ringing on the device.
+  # Disable physical controls switch
+  - platform: template
+    id: disable_buttons
+    name: Disable physical controls
+    icon: "mdi:button-pointer"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    disabled_by_default: true
+  # On while a timer is ringing on the device. Turning it on from Home Assistant rings the device, turning it off stops the ringing.
   - platform: template
     id: timer_ringing
+    name: Timer ringing
+    icon: "mdi:timer-alert"
     optimistic: true
-    internal: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
+      - script.stop: timer_ringing_timeout
       - script.execute: disable_repeat
-      # Stop any current annoucement (ie: stop the timer ring mid playback)
+      - script.execute: apply_wake_word_sensitivity
+      # Stop any current announcement (ie: stop the timer ring mid playback)
       - if:
           condition:
             media_player.is_announcing:
@@ -479,6 +507,7 @@ switch:
       # Refresh the LED ring
       - script.execute: control_leds
     on_turn_on:
+      - script.execute: apply_wake_word_sensitivity
       # Duck audio
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
@@ -488,9 +517,7 @@ switch:
       - script.execute: ring_timer
       # Refresh LED
       - script.execute: control_leds
-      # If 15 minutes have passed and the timer is still ringing, stop it.
-      - delay: 10sec
-      - switch.turn_off: timer_ringing
+      - script.execute: timer_ringing_timeout
 
 light:
   # Hardware LED ring. Not used because remapping needed
@@ -525,7 +552,7 @@ light:
             auto light_color = id(led_ring).current_values;
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i == id(global_led_animation_index) % 12) {
                 it[i] = color;
               } else if (i == (id(global_led_animation_index) + 11) % 12) {
@@ -550,7 +577,7 @@ light:
             auto light_color = id(led_ring).current_values;
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i == id(global_led_animation_index) % 12) {
                 it[i] = color;
               } else if (i == (id(global_led_animation_index) + 11) % 12) {
@@ -582,7 +609,7 @@ light:
             auto light_color = id(led_ring).current_values;
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i == id(global_led_animation_index) % 12) {
                 it[i] = color * uint8_t(255/brightness_step_number*(brightness_step_number-brightness_step));
               } else if (i == (id(global_led_animation_index) + 6) % 12) {
@@ -607,7 +634,7 @@ light:
             auto light_color = id(led_ring).current_values;
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i == (id(global_led_animation_index)) % 12) {
                 it[i] = color;
               } else if (i == ( id(global_led_animation_index) + 1) % 12) {
@@ -633,7 +660,7 @@ light:
             auto light_color = id(led_ring).current_values;
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if ( light_color.get_state() ) {
                 it[i] = color;
               } else {
@@ -662,7 +689,7 @@ light:
                   light_color.get_blue() * 255);
             Color silenced_color(255, 0, 0);
             auto volume_ratio = 12.0f * id(external_media_player).volume;
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i <= volume_ratio) {
                 it[(6+i)%12] = color * min( 255.0f * (volume_ratio - i) , 255.0f ) ;
               } else {
@@ -687,7 +714,7 @@ light:
               brightness_decreasing = true;
             }
             Color error_color(255, 0, 0);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               it[i] = error_color * uint8_t(255/brightness_step_number*(brightness_step_number-brightness_step));
             }
             if (brightness_decreasing) {
@@ -713,7 +740,7 @@ light:
             Color color(light_color.get_red() * 255, light_color.get_green() * 255,
                   light_color.get_blue() * 255);
             Color muted_color(255, 0, 0);
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               it[i] = color * uint8_t(255/brightness_step_number*(brightness_step_number-brightness_step));
             }
             if ( id(master_mute_switch).state ) {
@@ -738,7 +765,7 @@ light:
             Color muted_color(255, 0, 0);
             auto timer_ratio = 12.0f * id(first_active_timer).seconds_left / max(id(first_active_timer).total_seconds , static_cast<uint32_t>(1));
             uint8_t last_led_on = static_cast<uint8_t>(ceil(timer_ratio)) - 1;
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               float brightness_dip = ( i == id(global_led_animation_index) % 12 && i != last_led_on ) ? 0.9f : 1.0f ;
               if (i <= timer_ratio) {
                 it[i] = color * min(255.0f * brightness_dip * (timer_ratio - i) , 255.0f * brightness_dip) ;
@@ -767,7 +794,7 @@ light:
             if (initial_run) {
               index = 0;
             }
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i <= index ) {
                 it[i] = Color::BLACK;
               } else {
@@ -784,7 +811,7 @@ light:
             if (initial_run) {
               index = 0;
             }
-            for (int i = 0; i < 12; i++) {
+            for (uint8_t i = 0; i < 12; i++) {
               if (i <= index ) {
                 it[i] = color;
               } else {
@@ -1023,60 +1050,70 @@ script:
       - script.execute:
           id: play_sound
           priority: true
-          sound_file: !lambda return id(timer_finished_sound);
+          sound_file: "timer_finished_sound"
+
+  # Stops the timer ringing after 15 minutes. Stopped when the ringing ends, so an earlier ring can't cut a later one short.
+  - id: timer_ringing_timeout
+    mode: restart
+    then:
+      - delay: 15min
+      - switch.turn_off: timer_ringing
 
   # Script executed when the timer is ringing, to repeat the timer finished sound.
   - id: enable_repeat_one
     then:
       # Turn on the repeat mode and pause for 500 ms between playlist items/repeats
-      - lambda: |-
-            id(external_media_player)
-              ->make_call()
-              .set_command(media_player::MediaPlayerCommand::MEDIA_PLAYER_COMMAND_REPEAT_ONE)
-              .set_announcement(true)
-              .perform();
-            id(external_media_player)->set_playlist_delay_ms(speaker::AudioPipelineType::ANNOUNCEMENT, 500);
+      - media_player.repeat_one:
+          id: external_media_player
+          announcement: true
+      - speaker_source.set_playlist_delay:
+          id: external_media_player
+          pipeline: announcement
+          delay: 500ms
 
   # Script execute when the timer is done ringing, to disable repeat mode.
   - id: disable_repeat
     then:
       # Turn off the repeat mode and pause for 0 ms between playlist items/repeats
-      - lambda: |-
-            id(external_media_player)
-              ->make_call()
-              .set_command(media_player::MediaPlayerCommand::MEDIA_PLAYER_COMMAND_REPEAT_OFF)
-              .set_announcement(true)
-              .perform();
-            id(external_media_player)->set_playlist_delay_ms(speaker::AudioPipelineType::ANNOUNCEMENT, 0);
+      - media_player.repeat_off:
+          id: external_media_player
+          announcement: true
+      - speaker_source.set_playlist_delay:
+          id: external_media_player
+          pipeline: announcement
+          delay: 0ms
 
   # Script executed when we want to play sounds on the device.
   - id: play_sound
     parameters:
       priority: bool
-      sound_file: "audio::AudioFile*"
+      sound_file: string
     then:
+      - if:
+          condition:
+            lambda: return priority;
+          then:
+            - media_player.stop:
+                id: external_media_player
+                announcement: true
       - lambda: |-
-          if (priority) {
-            id(external_media_player)
-              ->make_call()
-              .set_command(media_player::MediaPlayerCommand::MEDIA_PLAYER_COMMAND_STOP)
-              .set_announcement(true)
-              .perform();
-          }
           if ( (id(external_media_player).state != media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING ) || priority) {
             id(external_media_player)
-              ->play_file(sound_file, true, false);
+              ->make_call()
+              .set_media_url("audio-file://" + sound_file)
+              .set_announcement(true)
+              .perform();
           }
 
   # Script used to fetch the first active timer (Stored in global first_active_timer)
   - id: fetch_first_active_timer
     then:
       - lambda: |
-          const auto timers = id(va).get_timers();
-          auto output_timer = timers.begin()->second;
-          for (auto &iterable_timer : timers) {
-            if (iterable_timer.second.is_active && iterable_timer.second.seconds_left <= output_timer.seconds_left) {
-              output_timer = iterable_timer.second;
+          const auto &timers = id(va).get_timers();
+          auto output_timer = *timers.begin();
+          for (const auto &timer : timers) {
+            if (timer.is_active && timer.seconds_left <= output_timer.seconds_left) {
+              output_timer = timer;
             }
           }
           id(first_active_timer) = output_timer;
@@ -1085,21 +1122,37 @@ script:
   - id: check_if_timers_active
     then:
       - lambda: |
-          const auto timers = id(va).get_timers();
+          const auto &timers = id(va).get_timers();
           bool output = false;
-          if (timers.size() > 0) {
-            for (auto &iterable_timer : timers) {
-              if(iterable_timer.second.is_active) {
-                output = true;
-              }
+          for (const auto &timer : timers) {
+            if (timer.is_active) {
+              output = true;
             }
           }
           id(is_timer_active) = output;
 
-  # Script used activate the stop word if the TTS step is long.
-  # Why is this wrapped on a script?
-  #   Becasue we want to stop the sequence if the TTS step is faster than that.
-  #   This allows us to prevent having the deactivation of the stop word before its own activation.
+  # Lower cutoffs when Home Assistant verifies the wake word, except while a timer rings
+  - id: apply_wake_word_sensitivity
+    then:
+      # Probability cutoffs are quantized uint8 values, each comment has the floating point cutoff.
+      # They apply only to okay_nabu@20241226.3.
+      - lambda: |-
+          const StringRef sensitivity = id(wake_word_sensitivity).current_option();
+          if (id(va).is_wake_word_audio_active() && !id(timer_ringing).state) {
+            uint8_t cutoff = 102;                       // 0.40
+            if (sensitivity == "Slightly sensitive") {
+              cutoff = 128;                             // 0.50
+            } else if (sensitivity == "Very sensitive") {
+              cutoff = 77;                              // 0.30
+            }
+            id(okay_nabu).set_probability_cutoff(cutoff);
+          } else if (sensitivity == "Slightly sensitive") {
+            id(okay_nabu).set_probability_cutoff(217);  // 0.85 -> 0.000 FAPH on DipCo (Manifest's default)
+          } else if (sensitivity == "Moderately sensitive") {
+            id(okay_nabu).set_probability_cutoff(176);  // 0.69 -> 0.376 FAPH on DipCo
+          } else if (sensitivity == "Very sensitive") {
+            id(okay_nabu).set_probability_cutoff(143);  // 0.56 -> 0.751 FAPH on DipCo
+          }
 
 i2s_audio:
   - id: i2s_output
@@ -1142,13 +1195,14 @@ speaker:
     id: mixing_speaker
     output_speaker: i2s_audio_speaker
     num_channels: 2
+    task_stack_in_psram: true
     source_speakers:
       - id: announcement_mixing_input
         timeout: never
       - id: media_mixing_input
         timeout: never
 
-  # Vritual speakers to resample each pipelines' audio, if necessary, as the mixer speaker requires the same sample rate
+  # Virtual speakers to resample each pipelines' audio, if necessary, as the mixer speaker requires the same sample rate
   - platform: resampler
     id: announcement_resampling_speaker
     output_speaker: announcement_mixing_input
@@ -1160,8 +1214,47 @@ speaker:
     sample_rate: 48000
     bits_per_sample: 16
 
+sendspin:
+  id: sendspin_hub
+  task_stack_in_psram: false
+
+audio_file:
+  - id: mute_switch_on_sound
+    file: ${mute_switch_on_sound_file}
+  - id: mute_switch_off_sound
+    file: ${mute_switch_off_sound_file}
+  - id: timer_finished_sound
+    file: ${timer_finished_sound_file}
+  - id: wake_word_triggered_sound
+    file: ${wake_word_triggered_sound_file}
+  - id: left_button_press_sound
+    file: ${left_button_press_sound_file}
+  - id: right_button_press_sound
+    file: ${right_button_press_sound_file}
+  - id: factory_reset_initiated_sound
+    file: ${factory_reset_initiated_sound_file}
+  - id: factory_reset_cancelled_sound
+    file: ${factory_reset_cancelled_sound_file}
+  - id: factory_reset_confirmed_sound
+    file: ${factory_reset_confirmed_sound_file}
+  - id: error_cloud_expired_sound
+    file: ${error_cloud_expired_sound_file}
+
+media_source:
+  - platform: audio_file
+    id: audio_file_announcement_source
+  - platform: audio_http
+    id: http_announcement_source
+    buffer_size: 250000
+  - platform: audio_http
+    id: http_media_source
+    buffer_size: 500000
+  - platform: sendspin
+    id: sendspin_media_source
+    codecs: [FLAC, PCM]  # Prefer FLAC for Sendspin
+
 media_player:
-  - platform: speaker
+  - platform: speaker_source
     id: external_media_player
     name: None
     internal: False
@@ -1173,11 +1266,17 @@ media_player:
       format: FLAC     # FLAC is the least processor intensive codec
       num_channels: 1  # Stereo audio is unnecessary for announcements
       sample_rate: 48000
+      sources:
+        - audio_file_announcement_source
+        - http_announcement_source
     media_pipeline:
       speaker: media_resampling_speaker
       format: FLAC     # FLAC is the least processor intensive codec
       num_channels: 2
       sample_rate: 48000
+      sources:
+        - http_media_source
+        - sendspin_media_source
     on_mute:
       - script.execute: control_leds
     on_unmute:
@@ -1203,28 +1302,21 @@ media_player:
               id: media_mixing_input
               decibel_reduction: 0
               duration: 1.0s
-    files:
-      - id: mute_switch_on_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/mute_switch_on.flac
-      - id: mute_switch_off_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/mute_switch_off.flac
-      - id: timer_finished_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/timer_finished.flac
-      - id: wake_word_triggered_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/wake_word_triggered.flac
-      - id: left_button_press_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/center_button_press.flac
-      - id: right_button_press_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/center_button_press.flac
-      - id: factory_reset_initiated_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_initiated.mp3
-      - id: factory_reset_cancelled_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_cancelled.mp3
-      - id: factory_reset_confirmed_sound
-        file: https://github.com/DoYouHost/DIY_VoicePE/raw/main/sounds/factory_reset_confirmed.mp3
+
+# Wake word audio (esphome/esphome#21885) until an ESPHome release includes it
+external_components:
+  - source:
+      type: git
+      url: https://github.com/esphome/esphome
+      ref: 92723c905c72b39a60a56bfc3f110284f0a72e6c
+    components:
+      - api
+      - micro_wake_word
+      - voice_assistant
 
 micro_wake_word:
   id: mww
+  stop_after_detection: false
   models:
     - model: https://github.com/kahrendt/microWakeWord/releases/download/okay_nabu_20241226.3/okay_nabu.json
       id: okay_nabu
@@ -1245,32 +1337,49 @@ micro_wake_word:
                 switch.is_on: timer_ringing
               then:
                 - switch.turn_off: timer_ringing
-              # Start voice assistant, stop current announcement.
+              # Stop voice assistant if running
               else:
                 - if:
                     condition:
-                      media_player.is_announcing:
+                      voice_assistant.is_running:
                     then:
-                      media_player.stop:
-                        announcement: true
+                      voice_assistant.stop:
+                    # Stop any other media player announcement
                     else:
                       - if:
                           condition:
-                            switch.is_on: wake_sound
+                            media_player.is_announcing:
                           then:
-                            - script.execute:
-                                id: play_sound
-                                priority: true
-                                sound_file: !lambda return id(wake_word_triggered_sound);
-                            - delay: 300ms
-                      - voice_assistant.start:
-                          wake_word: !lambda return wake_word;
+                            - media_player.stop:
+                                announcement: true
+                          # Start the voice assistant and play the wake sound, if enabled
+                          else:
+                            - if:
+                                condition:
+                                  lambda: return id(va).is_wake_word_audio_active();
+                                then:
+                                  - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
+                                  - script.execute: control_leds
+                            - if:
+                                condition:
+                                  and:
+                                    - switch.is_on: wake_sound
+                                    - lambda: return !id(va).is_wake_word_audio_active();
+                                then:
+                                  - script.execute:
+                                      id: play_sound
+                                      priority: true
+                                      sound_file: "wake_word_triggered_sound"
+                                  - delay: 300ms
+                            - voice_assistant.start:
+                                wake_word: !lambda return wake_word;
 
 select:
   - platform: template
     name: "Wake word sensitivity"
+    id: wake_word_sensitivity
     optimistic: true
-    initial_option: Moderately sensitive
+    initial_option: Slightly sensitive
     restore_value: true
     entity_category: config
     options:
@@ -1278,25 +1387,23 @@ select:
       - Moderately sensitive
       - Very sensitive
     on_value:
-      lambda: |-
-        if (x == "Slightly sensitive") {
-          id(okay_nabu).set_probability_cutoff(217);    // 0.85 -> 0.000 FAPH on DipCo (Manifest's default)
-        } else if (x == "Moderately sensitive") {
-          id(okay_nabu).set_probability_cutoff(176);    // 0.69 -> 0.376 FAPH on DipCo
-        } else if (x == "Very sensitive") {
-          id(okay_nabu).set_probability_cutoff(143);    // 0.56 -> 0.751 FAPH on DipCo1
-        }
+      - script.execute: apply_wake_word_sensitivity
 
 voice_assistant:
   id: va
   microphone: asr_mic
   media_player: external_media_player
+  micro_wake_word: mww
+  wake_word_audio:
+    buffer_duration: 1500ms
+    timeout: 2s
   use_wake_word: false
   noise_suppression_level: 0
   auto_gain: 0 dbfs
   volume_multiplier: 1
   on_client_connected:
     - lambda: id(init_in_progress) = false;
+    - script.execute: apply_wake_word_sensitivity
     - micro_wake_word.start:
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
@@ -1314,12 +1421,44 @@ voice_assistant:
         then:
           - lambda: id(voice_assistant_phase) = ${voice_assist_error_phase_id};
           - script.execute: control_leds
+    # If the error code is cloud-auth-failed, serve a local audio file guiding the user.
+    - if:
+        condition:
+          - lambda: return code == "cloud-auth-failed";
+        then:
+          - script.execute:
+              id: play_sound
+              priority: true
+              sound_file: "error_cloud_expired_sound"
+    - if:
+        condition:
+          - lambda: return code == "wake-word-verification-timeout";
+        then:
+          - delay: 1s
+          - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+          - script.execute: control_leds
   # When the voice assistant starts: Play a wake up sound, duck audio.
   on_start:
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
-        duration: 0.0s         # The duration of the transition (default is no transition)
+    - if:
+        condition:
+          lambda: return !id(va).is_wake_word_audio_active();
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
+              duration: 0.0s         # The duration of the transition (default is no transition)
+  on_wake_word_detected:
+    - if:
+        condition:
+          lambda: return id(va).is_wake_word_audio_active();
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 20
+              duration: 0.0s
+  on_wake_word_rejected:
+    - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+    - script.execute: control_leds
   on_listening:
     - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
     - script.execute: control_leds
@@ -1329,6 +1468,14 @@ voice_assistant:
   on_stt_vad_end:
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: control_leds
+  on_intent_progress:
+    - if:
+        condition:
+          # A nonempty x variable means a streaming TTS url was sent to the media player
+          lambda: 'return !x.empty();'
+        then:
+          - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+          - script.execute: control_leds
   on_tts_start:
     - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
     - script.execute: control_leds
