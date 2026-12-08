@@ -2,8 +2,8 @@ substitutions:
   OTA_PASSWORD: "12345678"
   AP_SSID: "DIY VoicePE"
   AP_PASSWORD: "12345678"
-  PROD_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest.json"
-  BETA_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/DIY_VoicePE/manifest-beta.json"
+  PROD_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/manifest.json"
+  BETA_MANIFEST_URL: "https://morganmlg.com/esphome-diy-vpe/manifest-beta.json"
   #pinout
   pin_mic_sd: "GPIO15"
   pin_mic_ws: "GPIO14"
@@ -38,7 +38,7 @@ esphome:
   friendly_name: Home Assistant Voice
   comment: "ESP32-S3 based DIY VoicePE"
   name_add_mac_suffix: true
-  min_version: 2026.9.0
+  min_version: 2026.11.0
   on_boot:
     priority: 375
     then:
